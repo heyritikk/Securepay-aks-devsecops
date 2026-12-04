@@ -1,0 +1,64 @@
+# ==============================================================================
+# SECUREPAY-AKS-DEVSECOPS — .gitignore
+# Purpose: Prevent build artifacts, local secrets, and IaC state from entering
+# Git history. Once a secret is committed, assume it is compromised forever.
+# ==============================================================================
+
+# --- .NET 10 Build & IDE Artifacts --------------------------------------------
+# Compiled binaries and intermediate object files (reproducible via dotnet build)
+bin/
+obj/
+# Visual Studio / VS Code / Rider local user-specific caches and settings
+.vs/
+*.user
+*.suo
+# Test results and coverage reports generated during local runs
+TestResults/
+coverage/
+
+# --- Local Secrets & Environment Configuration --------------------------------
+# Environment variable files often hold Redis connection strings or API keys
+.env
+.env.*
+# Keep the template file tracked so teammates know which env vars are required
+!.env.example
+# Local ASP.NET Core overrides (never commit real connection strings or keys)
+appsettings.Development.json
+appsettings.Local.json
+# Certificates and private keys used for local TLS or signing
+*.pfx
+*.pem
+*.key
+*.crt
+
+# --- Terraform (IaC) State & Sensitive Variables ------------------------------
+# Local Terraform provider cache (large binaries downloaded by terraform init)
+**/.terraform/*
+# CRITICAL: Terraform state files store resource attributes in PLAINTEXT,
+# including Redis access keys, AKS kubeconfigs, and database passwords.
+*.tfstate
+*.tfstate.*
+# Crash logs can dump provider API responses containing tokens
+crash.log
+crash.*.log
+# Variable files often hold environment-specific secrets or subscription IDs
+*.tfvars
+*.tfvars.json
+# Keep example tfvars tracked so required inputs are documented
+!*.tfvars.example
+# Terraform plan binaries may contain sensitive resolved values
+*.tfplan
+tfplan
+
+# --- Kubernetes & Helm --------------------------------------------------------
+# Kubeconfig files contain cluster admin or user credentials/tokens
+*kubeconfig*
+*.kubeconfig
+# Secret manifests should be injected via Key Vault / External Secrets, not Git
+*secret*.yaml
+*secret*.yml
+!*.example.yaml
+
+# --- OS Noise -----------------------------------------------------------------
+.DS_Store
+Thumbs.db
