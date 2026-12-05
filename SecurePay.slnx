@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SecurePay.Api/SecurePay.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SecurePay.Tests/SecurePay.Tests.csproj" />
+  </Folder>
+</Solution>
