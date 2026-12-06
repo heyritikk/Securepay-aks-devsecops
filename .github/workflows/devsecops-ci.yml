@@ -1,0 +1,149 @@
+# ==============================================================================
+# .github/workflows/devsecops-ci.yml — End-to-End DevSecOps CI/CD Pipeline
+# ==============================================================================
+name: SecurePay DevSecOps CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least-privilege token permissions (OIDC requires id-token: write)
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # JOB 1: Secret Scanning + .NET 10 Build & Unit Tests
+  # ----------------------------------------------------------------------------
+  build-and-secret-scan:
+    name: Secret Scan & .NET 10 Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for secret scan)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Gate 1: Block any hardcoded keys, tokens, or passwords in Git history
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore, Build & Test
+        run: |
+          dotnet restore
+          dotnet build --no-restore -c Release
+          dotnet test --no-build -c Release
+
+  # ----------------------------------------------------------------------------
+  # JOB 2: IaC (Terraform) & Kubernetes Misconfiguration Gates
+  # ----------------------------------------------------------------------------
+  iac-and-k8s-scan:
+    name: Terraform & K8s Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      # Gate 2: Validate Terraform formatting and syntax
+      - name: Terraform Format & Validate
+        working-directory: infra
+        run: |
+          terraform fmt -check
+          terraform init -backend=false
+          terraform validate
+
+      # Gate 3: Fail pipeline if Kubernetes manifests have HIGH/CRITICAL misconfigs
+      - name: Trivy Config Scan (Kubernetes)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "config"
+          scan-ref: "k8s"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+
+      # Gate 4: Fail pipeline if Terraform IaC has CRITICAL misconfigs
+      - name: Trivy Config Scan (Terraform)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: "config"
+          scan-ref: "infra"
+          severity: "CRITICAL"
+          exit-code: "1"
+
+  # ----------------------------------------------------------------------------
+  # JOB 3: Hardened Container Build & Trivy Vulnerability Gate
+  # ----------------------------------------------------------------------------
+  container-build-scan:
+    name: Docker Build & Trivy CVE Scan
+    runs-on: ubuntu-latest
+    needs: [build-and-secret-scan, iac-and-k8s-scan]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build hardened container image (tagged with exact Git SHA)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/SecurePay.Api/Dockerfile
+          load: true
+          push: false
+          tags: securepay-api:${{ github.sha }}
+
+      # Gate 5: Block vulnerable images from ever reaching ACR or AKS
+      - name: Trivy Image Vulnerability Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "securepay-api:${{ github.sha }}"
+          format: "table"
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+
+  # ----------------------------------------------------------------------------
+  # JOB 4: Passwordless CD to ACR + AKS via Azure OIDC (runs when Azure vars are set)
+  # ----------------------------------------------------------------------------
+  deploy-aks:
+    name: Deploy to AKS (OIDC)
+    runs-on: ubuntu-latest
+    needs: container-build-scan
+    if: github.ref == 'refs/heads/main' && vars.AZURE_CLIENT_ID != ''
+    environment: production
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Passwordless Federated OIDC Login — zero static Service Principal secrets!
+      - name: Azure Login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build & Push Image to ACR
+        run: |
+          az acr login --name ${{ vars.ACR_NAME }}
+          docker build -f src/SecurePay.Api/Dockerfile -t ${{ vars.ACR_NAME }}.azurecr.io/securepay-api:${{ github.sha }} .
+          docker push ${{ vars.ACR_NAME }}.azurecr.io/securepay-api:${{ github.sha }}
+
+      - name: Set AKS Context & Deploy Manifests
+        run: |
+          az aks get-credentials --resource-group ${{ vars.AKS_RG }} --name ${{ vars.AKS_NAME }} --overwrite-existing
+          sed -i "s|IMAGE_TAG|${{ github.sha }}|g" k8s/deployment.yaml
+          kubectl apply -f k8s/
