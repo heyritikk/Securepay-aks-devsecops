@@ -1,0 +1,38 @@
+# ==============================================================================
+# Local Dev & Integration Stack: SecurePay API + Password-Protected Redis
+# ==============================================================================
+services:
+  # Local Redis instance simulating Azure Cache for Redis
+  redis:
+    image: redis:7-alpine
+    container_name: securepay-redis
+    # Require a password even locally (never run unauthenticated Redis)
+    command: ["redis-server", "--requirepass", "local_dev_redis_pass"]
+    ports:
+      - "6379:6379"
+    # Healthcheck ensures the API waits until Redis is actually accepting commands
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "local_dev_redis_pass", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # Our hardened .NET 10 Payment API container
+  api:
+    image: securepay-api:local
+    container_name: securepay-api
+    build:
+      # Build context is repo root so Dockerfile can reference src/SecurePay.Api/...
+      context: .
+      dockerfile: src/SecurePay.Api/Dockerfile
+    ports:
+      # Map host port 8080 to container's non-root port 8080
+      - "8080:8080"
+    environment:
+      # Inject Redis connection string via env var (overrides appsettings.json)
+      - ConnectionStrings__Redis=redis:6379,password=local_dev_redis_pass
+      - ASPNETCORE_ENVIRONMENT=Development
+    # Wait until Redis healthcheck passes before starting the API
+    depends_on:
+      redis:
+        condition: service_healthy

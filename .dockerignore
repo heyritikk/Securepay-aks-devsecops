@@ -1,0 +1,19 @@
+# ==============================================================================
+# .dockerignore — Keeps Docker build context small and leak-free
+# ==============================================================================
+
+# Exclude Git history and local config (never bake .git into a container image!)
+.git/
+.gitignore
+.github/
+
+# Exclude local build outputs so Docker compiles fresh inside the container
+**/bin/
+**/obj/
+
+# Exclude local secrets, env files, and Terraform state
+.env
+.env.*
+*.tfstate*
+infra/
+k8s/
