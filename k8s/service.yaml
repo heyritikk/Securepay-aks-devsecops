@@ -1,0 +1,17 @@
+# ==============================================================================
+# k8s/service.yaml — Internal ClusterIP Service for SecurePay API
+# ==============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: securepay-api-svc
+  namespace: securepay
+spec:
+  # ClusterIP keeps the API internal (exposed externally only via Ingress/API Gateway)
+  type: ClusterIP
+  selector:
+    app: securepay-api
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

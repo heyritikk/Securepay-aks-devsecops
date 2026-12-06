@@ -1,0 +1,76 @@
+# ==============================================================================
+# k8s/deployment.yaml — Hardened .NET 10 SecurePay API Deployment
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: securepay-api
+  namespace: securepay
+  labels:
+    app: securepay-api
+spec:
+  # Run 2 replicas for high availability during node/pod restarts
+  replicas: 2
+  selector:
+    matchLabels:
+      app: securepay-api
+  template:
+    metadata:
+      labels:
+        app: securepay-api
+    spec:
+      # Pod-level security: force non-root execution (matches chiseled 'app' UID 1654)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile:
+          type: RuntimeDefault
+
+      containers:
+        - name: securepay-api
+          # CI/CD pipeline replaces :IMAGE_TAG with the exact Git commit SHA
+          image: securepaydevrk2026.azurecr.io/securepay-api:IMAGE_TAG
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+
+          # Container-level hardening: read-only filesystem & zero Linux capabilities
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+
+          # Inject Redis connection string from Secret (populated via Azure Key Vault CSI)
+          env:
+            - name: ConnectionStrings__Redis
+              valueFrom:
+                secretKeyRef:
+                  name: securepay-secrets
+                  key: redis-connection-string
+
+          # Resource limits prevent noisy-neighbor / OOM attacks on AKS nodes
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "256Mi"
+
+          # Liveness probe: restarts pod ONLY if .NET process freezes (no Redis check)
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 15
+
+          # Readiness probe: stops AKS traffic if Redis is unreachable (no pod restart)
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10

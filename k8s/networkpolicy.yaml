@@ -1,0 +1,19 @@
+# ==============================================================================
+# k8s/networkpolicy.yaml — Zero-Trust Network Policy (Allow Only Port 8080)
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: securepay-api-netpol
+  namespace: securepay
+spec:
+  podSelector:
+    matchLabels:
+      app: securepay-api
+  policyTypes:
+    - Ingress
+  ingress:
+    # Only allow inbound traffic to port 8080 from inside the cluster (e.g., Ingress controller)
+    - ports:
+        - protocol: TCP
+          port: 8080

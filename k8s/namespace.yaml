@@ -1,0 +1,11 @@
+# ==============================================================================
+# k8s/namespace.yaml — Isolated Namespace with Pod Security Standards (Restricted)
+# ==============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: securepay
+  labels:
+    # Enforce Kubernetes 'restricted' security profile (blocks root & privileged pods)
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
